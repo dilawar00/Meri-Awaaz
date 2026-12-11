@@ -45,6 +45,10 @@ import {
   numberToUrduWords,
   speakUrduAudio,
 } from "../utils/speech";
+import {
+  extractProfileVoiceClient,
+  extractReviewVoiceClient,
+} from "../services/geminiClient";
 import { SpeakButton } from "./SpeakButton";
 import { VerifyWorkModal } from "./VerifyWorkModal";
 
@@ -631,18 +635,11 @@ export function MeriProfileModal({
     setStatusBanner(null);
 
     try {
-      const res = await fetch("/api/profile/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...payload,
-          preferredLanguage: getAppLanguage(),
-        }),
+      const data = await extractProfileVoiceClient({
+        ...payload,
+        preferredLanguage: getAppLanguage(),
+        role: userRole,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.urduError || data.error || "Profile update failed");
-      }
 
       if (data.detectedLanguage) {
         applyDetectedSpeechLanguage(data.detectedLanguage);
@@ -650,14 +647,14 @@ export function MeriProfileModal({
 
       const updated: KarigarProfile = {
         ...profile,
-        name: data.name,
-        nameUrdu: data.nameUrdu,
-        trade: data.trade,
-        tradeUrdu: data.tradeUrdu,
-        areaCity: data.areaCity,
-        areaCityUrdu: data.areaCityUrdu,
-        experience: data.experience,
-        experienceUrdu: data.experienceUrdu,
+        name: data.name || profile.name,
+        nameUrdu: data.nameUrdu || profile.nameUrdu,
+        trade: data.trade || profile.trade,
+        tradeUrdu: data.tradeUrdu || profile.tradeUrdu,
+        areaCity: data.areaCity || profile.areaCity,
+        areaCityUrdu: data.areaCityUrdu || profile.areaCityUrdu,
+        experience: data.experience || profile.experience,
+        experienceUrdu: data.experienceUrdu || profile.experienceUrdu,
         phone: data.phone || profile.phone,
         email: data.email || profile.email,
       };
@@ -862,22 +859,14 @@ export function MeriProfileModal({
     setErrorMsg(null);
 
     try {
-      const res = await fetch("/api/review/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audioBase64,
-          mimeType,
-          ratingHint: reviewRating,
-          customerName: item.customerName,
-          workDescription: item.title,
-          preferredLanguage: getAppLanguage(),
-        }),
+      const data = await extractReviewVoiceClient({
+        audioBase64,
+        mimeType,
+        ratingHint: reviewRating,
+        customerName: item.customerName,
+        workDescription: item.title,
+        preferredLanguage: getAppLanguage(),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.urduError || data.error || "Review samajhne mein masla aaya.");
-      }
 
       if (data.detectedLanguage) {
         applyDetectedSpeechLanguage(data.detectedLanguage);

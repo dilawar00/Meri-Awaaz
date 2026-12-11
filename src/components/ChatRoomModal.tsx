@@ -18,6 +18,10 @@ import type {
   UserAccount,
 } from "../types";
 import {
+  decodeBase64ToUint8Array,
+  transcribeChatVoiceClient,
+} from "../services/geminiClient";
+import {
   saveVoiceMessageInFirestore,
   sendTextMessageInFirestore,
 } from "../services/firestoreService";
@@ -112,6 +116,7 @@ export function ChatRoomModal({
   const timerRef = useRef<number | null>(null);
   const recordingStartRef = useRef<number>(0);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const audioObjectUrlRef = useRef<string | null>(null);
 
   const threadMessages = useMemo(() => {
     if (!peer) return [];
@@ -141,6 +146,10 @@ export function ChatRoomModal({
       if (audioPlayerRef.current) {
         audioPlayerRef.current.pause();
         audioPlayerRef.current = null;
+      }
+      if (audioObjectUrlRef.current) {
+        URL.revokeObjectURL(audioObjectUrlRef.current);
+        audioObjectUrlRef.current = null;
       }
     };
   }, []);
@@ -212,30 +221,21 @@ export function ChatRoomModal({
       let urduText = "وائس پیغام";
 
       try {
-        const res = await fetch("/api/chat/voice", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            audioBase64,
-            mimeType,
-            preferredLanguage: getAppLanguage(),
-          }),
+        const data = await transcribeChatVoiceClient({
+          audioBase64,
+          mimeType,
+          preferredLanguage: getAppLanguage(),
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.detectedLanguage || data.responseLanguage) {
-            applyDetectedSpeechLanguage(
-              data.detectedLanguage || data.responseLanguage
-            );
-          }
-          if (typeof data.romanText === "string" && data.romanText.trim()) {
-            romanText = data.romanText.trim();
-          }
-          if (typeof data.urduText === "string" && data.urduText.trim()) {
-            urduText = data.urduText.trim();
-          }
+        if (data.detectedLanguage || data.responseLanguage) {
+          applyDetectedSpeechLanguage(
+            data.detectedLanguage || data.responseLanguage
+          );
+        }
+        if (typeof data.romanText === "string" && data.romanText.trim()) {
+          romanText = data.romanText.trim();
+        }
+        if (typeof data.urduText === "string" && data.urduText.trim()) {
+          urduText = data.urduText.trim();
         }
       } catch {
         // Fallback to saving the voice note even if transcription fails
@@ -348,6 +348,10 @@ export function ChatRoomModal({
     if (playingVoiceId === msg.id) {
       audioPlayerRef.current?.pause();
       audioPlayerRef.current = null;
+      if (audioObjectUrlRef.current) {
+        URL.revokeObjectURL(audioObjectUrlRef.current);
+        audioObjectUrlRef.current = null;
+      }
       setPlayingVoiceId(null);
       return;
     }
@@ -355,7 +359,10 @@ export function ChatRoomModal({
     if (audioPlayerRef.current) {
       audioPlayerRef.current.pause();
       audioPlayerRef.current = null;
-      setPlayingVoiceId(null);
+    }
+    if (audioObjectUrlRef.current) {
+      URL.revokeObjectURL(audioObjectUrlRef.current);
+      audioObjectUrlRef.current = null;
     }
 
     if (!msg.audioBase64) {
@@ -367,20 +374,43 @@ export function ChatRoomModal({
     }
 
     try {
-      const audio = new Audio(
-        `data:${msg.audioMimeType || "audio/webm"};base64,${msg.audioBase64}`
-      );
+      const audioBytes = decodeBase64ToUint8Array(msg.audioBase64);
+      const voiceBlob = new Blob([audioBytes.slice().buffer], {
+        type: msg.audioMimeType || "audio/webm",
+      });
+      const blobUrl = URL.createObjectURL(voiceBlob);
+      audioObjectUrlRef.current = blobUrl;
+
+      const audio = new Audio(blobUrl);
       audioPlayerRef.current = audio;
       setPlayingVoiceId(msg.id);
       audio.onended = () => {
         setPlayingVoiceId(null);
         audioPlayerRef.current = null;
+        if (audioObjectUrlRef.current === blobUrl) {
+          URL.revokeObjectURL(blobUrl);
+          audioObjectUrlRef.current = null;
+        }
       };
       audio.onerror = () => {
         setPlayingVoiceId(null);
         audioPlayerRef.current = null;
+        if (audioObjectUrlRef.current === blobUrl) {
+          URL.revokeObjectURL(blobUrl);
+          audioObjectUrlRef.current = null;
+        }
+        void speakUrduAudio(msg.textUrdu || msg.text, {
+          key: `chat-fallback-voice-${msg.id}`,
+          enabled: voiceEnabled,
+        });
       };
-      void audio.play();
+      void audio.play().catch(() => {
+        setPlayingVoiceId(null);
+        void speakUrduAudio(msg.textUrdu || msg.text, {
+          key: `chat-fallback-voice-${msg.id}`,
+          enabled: voiceEnabled,
+        });
+      });
     } catch {
       setPlayingVoiceId(null);
     }

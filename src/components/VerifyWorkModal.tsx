@@ -18,6 +18,7 @@ import {
   numberToUrduWords,
   speakUrduAudio,
 } from "../utils/speech";
+import { verifyWorkPhotoClient } from "../services/geminiClient";
 import { SpeakButton } from "./SpeakButton";
 
 interface VerifyWorkModalProps {
@@ -213,24 +214,14 @@ export function VerifyWorkModal({
       const { base64, mimeType, previewUrl } = await compressImageToBase64(file);
       setPhotoPreview(previewUrl);
 
-      const res = await fetch("/api/verify-work-photo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          imageBase64: base64,
-          mimeType,
-          workDescription,
-          workDescriptionUrdu,
-          customerName,
-          preferredLanguage: getAppLanguage(),
-        }),
+      const data = await verifyWorkPhotoClient({
+        imageBase64: base64,
+        mimeType,
+        workDescription,
+        workDescriptionUrdu,
+        customerName,
+        preferredLanguage: getAppLanguage(),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(
-          data.urduError || data.error || "Tasveer check nahi ho saki"
-        );
-      }
 
       if (data.verified) {
         confirmVerificationSuccess("photo_ai", data.confidenceNote);

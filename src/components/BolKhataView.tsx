@@ -22,6 +22,7 @@ import {
   numberToUrduWords,
   speakUrduAudio,
 } from "../utils/speech";
+import { extractBolKhataClient } from "../services/geminiClient";
 import { MeraWalletCard } from "./MeraWalletCard";
 import { ScreenGuideBanner } from "./ScreenGuideBanner";
 import { SpeakButton } from "./SpeakButton";
@@ -143,20 +144,11 @@ export function BolKhataView({
         pendingAmount: e.pendingAmount,
       }));
 
-      const res = await fetch("/api/bol-khata/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...payload,
-          preferredLanguage: getAppLanguage(),
-          existingEntries: compactEntries,
-        }),
+      const data = await extractBolKhataClient({
+        ...payload,
+        preferredLanguage: getAppLanguage(),
+        existingEntries: compactEntries,
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.urduError || data.error || "Khata entry failed");
-      }
 
       if (data.detectedLanguage) {
         applyDetectedSpeechLanguage(data.detectedLanguage);

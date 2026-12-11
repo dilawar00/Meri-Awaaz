@@ -20,6 +20,7 @@ import type {
   UserRole,
   UserWorkspace,
 } from "../types";
+import { extractProfileVoiceClient } from "../services/geminiClient";
 import {
   BilingualFirestoreError,
   loginAccountInFirestore,
@@ -33,6 +34,7 @@ import {
   getSpeechError,
   getSpeechState,
   speakUrduAudio,
+  stopSpeaking,
   subscribeSpeechError,
   subscribeSpeechState,
   type SpeechStateSnapshot,
@@ -273,20 +275,12 @@ export function LoginView({ voiceEnabled, onAuthenticated }: LoginViewProps) {
     setInfoBanner(null);
 
     try {
-      const res = await fetch("/api/profile/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audioBase64,
-          mimeType,
-          preferredLanguage: getAppLanguage(),
-          role: selectedRole,
-        }),
+      const data = await extractProfileVoiceClient({
+        audioBase64,
+        mimeType,
+        preferredLanguage: getAppLanguage(),
+        role: selectedRole,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.urduError || data.error || "Voice extract failed");
-      }
 
       if (data.detectedLanguage) {
         applyDetectedSpeechLanguage(data.detectedLanguage);
@@ -369,6 +363,7 @@ export function LoginView({ voiceEnabled, onAuthenticated }: LoginViewProps) {
   };
 
   const startVoiceRecord = async () => {
+    stopSpeaking();
     setErrorMsg(null);
     setInfoBanner(null);
 
@@ -1024,6 +1019,8 @@ export function LoginView({ voiceEnabled, onAuthenticated }: LoginViewProps) {
           <button
             type="button"
             onClick={() => {
+              stopVoiceRecord();
+              stopSpeaking();
               setMode((prev) => (prev === "login" ? "register" : "login"));
               setErrorMsg(null);
               setInfoBanner(null);

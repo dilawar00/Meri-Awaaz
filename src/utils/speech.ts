@@ -1,3 +1,8 @@
+import {
+  generateTtsSpeechAudioClient,
+  translateUrduTextForSpeechClient,
+} from "../services/geminiClient";
+
 export function formatPKR(amount: number): string {
   const safe = Number.isFinite(amount) ? Math.max(0, Math.round(amount)) : 0;
   return `Rs ${safe.toLocaleString("en-PK")}`;
@@ -283,37 +288,74 @@ export interface SpeechStateSnapshot {
 type SpeechListener = (snapshot: SpeechStateSnapshot) => void;
 
 let activeAudio: HTMLAudioElement | null = null;
+let activeObjectUrl: string | null = null;
 let activeAbortController: AbortController | null = null;
 let currentState: SpeechStateSnapshot = { activeKey: null, status: "idle" };
-const audioCache = new Map<string, string>();
+const audioBlobCache = new Map<string, Blob>();
 const listeners = new Set<SpeechListener>();
-const BROWSER_AUDIO_CACHE = "meri-awaaz-puck-v2";
 
-async function readBrowserAudioCache(cacheKeyText: string): Promise<string | undefined> {
-  if (typeof window === "undefined" || !("caches" in window)) return undefined;
-  try {
-    const cache = await window.caches.open(BROWSER_AUDIO_CACHE);
-    const cacheKey = `https://meri-awaaz.local/tts?q=${encodeURIComponent(cacheKeyText)}`;
-    const match = await cache.match(cacheKey);
-    if (!match) return undefined;
-    return await match.text();
-  } catch {
-    return undefined;
+function createWavBlobFromAudio(audioBytes: Uint8Array, mimeType?: string): Blob {
+  if (
+    audioBytes.length >= 44 &&
+    audioBytes[0] === 0x52 &&
+    audioBytes[1] === 0x49 &&
+    audioBytes[2] === 0x46 &&
+    audioBytes[3] === 0x46
+  ) {
+    return new Blob([audioBytes.slice().buffer], { type: "audio/wav" });
+  }
+
+  const rateMatch = mimeType?.match(/rate=(\d+)/i);
+  const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const dataSize = audioBytes.byteLength;
+
+  const wavBuffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(wavBuffer);
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  writeAscii(36, "data");
+  view.setUint32(40, dataSize, true);
+
+  new Uint8Array(wavBuffer, 44).set(audioBytes);
+  return new Blob([wavBuffer], { type: "audio/wav" });
+}
+
+function revokeActiveObjectUrl(): void {
+  if (activeObjectUrl) {
+    try {
+      URL.revokeObjectURL(activeObjectUrl);
+    } catch {
+      // ignore revoke errors
+    }
+    activeObjectUrl = null;
   }
 }
 
-async function writeBrowserAudioCache(
-  cacheKeyText: string,
-  dataUri: string
-): Promise<void> {
-  if (typeof window === "undefined" || !("caches" in window)) return;
-  try {
-    const cache = await window.caches.open(BROWSER_AUDIO_CACHE);
-    const cacheKey = `https://meri-awaaz.local/tts?q=${encodeURIComponent(cacheKeyText)}`;
-    await cache.put(cacheKey, new Response(dataUri));
-  } catch {
-    // ignore cache quota errors
+function setCachedAudioBlob(key: string, blob: Blob): void {
+  if (audioBlobCache.size >= 60) {
+    const firstKey = audioBlobCache.keys().next().value;
+    if (firstKey) audioBlobCache.delete(firstKey);
   }
+  audioBlobCache.set(key, blob);
 }
 
 function updateSpeechState(next: SpeechStateSnapshot) {
@@ -362,9 +404,21 @@ export function stopSpeaking(): void {
     activeAbortController = null;
   }
   if (activeAudio) {
-    activeAudio.pause();
-    activeAudio.currentTime = 0;
+    try {
+      activeAudio.pause();
+      activeAudio.currentTime = 0;
+    } catch {
+      // ignore audio stop errors
+    }
     activeAudio = null;
+  }
+  revokeActiveObjectUrl();
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore Web Speech cancel errors
+    }
   }
   updateSpeechState({ activeKey: null, status: "idle" });
 }
@@ -423,6 +477,53 @@ export function playMessageChime(): void {
   }
 }
 
+function speakWithWebSpeechFallback(
+  text: string,
+  key: string,
+  onEnd?: () => void
+): boolean {
+  if (
+    typeof window === "undefined" ||
+    !("speechSynthesis" in window) ||
+    typeof SpeechSynthesisUtterance === "undefined"
+  ) {
+    return false;
+  }
+
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "ur-PK";
+    utterance.rate = 0.96;
+
+    const voices = window.speechSynthesis.getVoices?.() || [];
+    const preferredVoice =
+      voices.find((v) => /^ur/i.test(v.lang)) ||
+      voices.find((v) => /^hi/i.test(v.lang)) ||
+      voices.find((v) => /^ar/i.test(v.lang));
+    if (preferredVoice) {
+      utterance.voice = preferredVoice;
+      utterance.lang = preferredVoice.lang;
+    }
+
+    utterance.onend = () => {
+      updateSpeechState({ activeKey: null, status: "idle" });
+      onEnd?.();
+    };
+    utterance.onerror = () => {
+      updateSpeechState({ activeKey: null, status: "idle" });
+      onEnd?.();
+    };
+
+    updateSpeechError(null);
+    updateSpeechState({ activeKey: key, status: "playing" });
+    window.speechSynthesis.speak(utterance);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function speakUrduAudio(
   urduText: string,
   options: SpeakOptions = {}
@@ -460,51 +561,46 @@ export async function speakUrduAudio(
   activeAbortController = controller;
   updateSpeechState({ activeKey: key, status: "loading" });
 
+  let fallbackSpokenText = cleanText;
+
   try {
     onStart?.();
 
-    let audioDataUri = audioCache.get(compositeCacheKey);
-    if (!audioDataUri) {
-      audioDataUri = await readBrowserAudioCache(compositeCacheKey);
-      if (audioDataUri) {
-        audioCache.set(compositeCacheKey, audioDataUri);
+    let wavBlob = audioBlobCache.get(compositeCacheKey);
+    if (!wavBlob) {
+      if (targetLanguage !== "urdu" && !skipTranslation) {
+        try {
+          fallbackSpokenText = await translateUrduTextForSpeechClient(
+            cleanText,
+            targetLanguage
+          );
+        } catch {
+          fallbackSpokenText = cleanText;
+        }
       }
-    }
 
-    if (!audioDataUri) {
-      const response = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: cleanText,
-          language: targetLanguage,
-          skipTranslation,
-        }),
-        signal: controller.signal,
+      if (controller.signal.aborted) return;
+
+      const ttsResult = await generateTtsSpeechAudioClient({
+        text: fallbackSpokenText,
+        language: targetLanguage,
+        skipTranslation: true,
       });
 
-      const data = (await response.json()) as {
-        audioBase64?: string;
-        mimeType?: string;
-        urduError?: string;
-        error?: string;
-      };
+      if (controller.signal.aborted) return;
 
-      if (!response.ok || !data.audioBase64) {
-        throw new Error(
-          data.urduError || data.error || "آواز تیار کرنے میں مسئلہ آیا۔"
-        );
-      }
-
-      const mime = data.mimeType || "audio/wav";
-      audioDataUri = `data:${mime};base64,${data.audioBase64}`;
-      audioCache.set(compositeCacheKey, audioDataUri);
-      void writeBrowserAudioCache(compositeCacheKey, audioDataUri);
+      fallbackSpokenText = ttsResult.spokenText || fallbackSpokenText;
+      wavBlob = createWavBlobFromAudio(ttsResult.audioBytes, ttsResult.mimeType);
+      setCachedAudioBlob(compositeCacheKey, wavBlob);
     }
 
     if (controller.signal.aborted) return;
 
-    const audio = new Audio(audioDataUri);
+    const blobUrl = URL.createObjectURL(wavBlob);
+    activeObjectUrl = blobUrl;
+
+    const audio = new Audio(blobUrl);
+    audio.preload = "auto";
     activeAudio = audio;
     updateSpeechError(null);
     updateSpeechState({ activeKey: key, status: "playing" });
@@ -513,6 +609,7 @@ export async function speakUrduAudio(
       if (activeAudio === audio) {
         activeAudio = null;
       }
+      revokeActiveObjectUrl();
       updateSpeechState({ activeKey: null, status: "idle" });
       onEnd?.();
     };
@@ -520,6 +617,10 @@ export async function speakUrduAudio(
     audio.onerror = () => {
       if (activeAudio === audio) {
         activeAudio = null;
+      }
+      revokeActiveObjectUrl();
+      if (speakWithWebSpeechFallback(fallbackSpokenText, key, onEnd)) {
+        return;
       }
       updateSpeechState({ activeKey: null, status: "idle" });
       onEnd?.();
@@ -533,6 +634,10 @@ export async function speakUrduAudio(
     await audio.play();
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
+      return;
+    }
+    revokeActiveObjectUrl();
+    if (speakWithWebSpeechFallback(fallbackSpokenText, key, onEnd)) {
       return;
     }
     updateSpeechState({ activeKey: null, status: "idle" });

@@ -43,6 +43,10 @@ import {
   subscribeSpeechState,
   type SpeechStateSnapshot,
 } from "../utils/speech";
+import {
+  estimateJobRateClient,
+  extractRateEstimatorNoteClient,
+} from "../services/geminiClient";
 import { fetchDirectoryWorkersFromFirestore } from "../services/firestoreService";
 import { TradeIllustrationSvg } from "./BrandIllustrations";
 import { EstimateCardModal } from "./EstimateCardModal";
@@ -436,22 +440,11 @@ export function RateEstimatorView({
     setNoteError(null);
 
     try {
-      const res = await fetch("/api/rate-estimator/note", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audioBase64,
-          mimeType,
-          preferredLanguage: getAppLanguage(),
-        }),
+      const data = await extractRateEstimatorNoteClient({
+        audioBase64,
+        mimeType,
+        preferredLanguage: getAppLanguage(),
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(
-          data.urduError || data.error || "Awaaz samajhne mein masla aaya."
-        );
-      }
 
       if (data.detectedLanguage) {
         applyDetectedSpeechLanguage(data.detectedLanguage);
@@ -594,23 +587,19 @@ export function RateEstimatorView({
     setWorkerActionNotice(null);
 
     try {
-      const [res, freshWorkers] = await Promise.all([
-        fetch("/api/rate-estimator", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            imageBase64: imageBase64 || undefined,
-            mimeType: imageBase64 ? imageMime : undefined,
-            tradeHint: selectedTrade,
-            note: note.trim(),
-            noteUrdu: noteUrdu.trim(),
-            voiceAudioBase64: voiceAudio?.base64,
-            voiceAudioMimeType: voiceAudio?.mimeType,
-            preferredLanguage:
-              getAppLanguage() === "auto" && noteLanguage
-                ? noteLanguage
-                : getAppLanguage(),
-          }),
+      const [data, freshWorkers] = await Promise.all([
+        estimateJobRateClient({
+          imageBase64: imageBase64 || undefined,
+          mimeType: imageBase64 ? imageMime : undefined,
+          tradeHint: selectedTrade,
+          note: note.trim(),
+          noteUrdu: noteUrdu.trim(),
+          voiceAudioBase64: voiceAudio?.base64,
+          voiceAudioMimeType: voiceAudio?.mimeType,
+          preferredLanguage:
+            getAppLanguage() === "auto" && noteLanguage
+              ? noteLanguage
+              : getAppLanguage(),
         }),
         fetchDirectoryWorkersFromFirestore().catch(() => null),
       ]);
@@ -619,16 +608,11 @@ export function RateEstimatorView({
         setLiveQueriedWorkers(freshWorkers);
       }
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.urduError || data.error || "Rate estimation failed");
-      }
-
       if (data.responseLanguage) {
         applyDetectedSpeechLanguage(data.responseLanguage);
       }
 
-      setEstimate(data as RateEstimate);
+      setEstimate(data);
       void speakUrduAudio(data.urduAdvice, {
         key: "estimate-auto-advice",
         enabled: voiceEnabled,

@@ -33,6 +33,10 @@ import {
   numberToUrduWords,
   speakUrduAudio,
 } from "../utils/speech";
+import {
+  extractJobPaymentVoiceClient,
+  extractWorkerAvailabilityVoiceClient,
+} from "../services/geminiClient";
 import { TradeIllustrationSvg } from "./BrandIllustrations";
 import { ScreenGuideBanner } from "./ScreenGuideBanner";
 import { SpeakButton } from "./SpeakButton";
@@ -361,24 +365,12 @@ export function KaamBoardView({
     setPaymentVoiceError(null);
     try {
       const audioBase64 = await blobToBase64(blob);
-      const res = await fetch("/api/job/payment-voice", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audioBase64,
-          mimeType,
-          totalAmount: modalTotalAmount,
-          preferredLanguage: getAppLanguage(),
-        }),
+      const data = await extractJobPaymentVoiceClient({
+        audioBase64,
+        mimeType,
+        totalAmount: modalTotalAmount,
+        preferredLanguage: getAppLanguage(),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(
-          data.urduError ||
-            data.error ||
-            "Payment samajh nahi aayi, dobara bolein."
-        );
-      }
 
       const responseLanguage = isConcreteLanguage(data.responseLanguage)
         ? (data.responseLanguage as AppLanguage)
@@ -538,23 +530,12 @@ export function KaamBoardView({
     setVoiceError(null);
     try {
       const audioBase64 = await blobToBase64(blob);
-      const response = await fetch("/api/worker/availability-voice", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audioBase64,
-          mimeType,
-          preferredLanguage: getAppLanguage(),
-          currentArea: ownProfile.areaCity,
-        }),
+      const data = await extractWorkerAvailabilityVoiceClient({
+        audioBase64,
+        mimeType,
+        preferredLanguage: getAppLanguage(),
+        currentArea: ownProfile.areaCity,
       });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(
-          data.error || "Awaaz samajh nahi aayi, dobara bol kar koshish karein."
-        );
-      }
 
       const nextStatus: WorkerAvailabilityStatus =
         data.availabilityStatus === "booked" ||

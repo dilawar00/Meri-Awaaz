@@ -62,6 +62,7 @@ export interface RateEstimate {
   materialsNeeded: RateMaterialItem[];
   urduAdvice: string;
   spokenSummary: string;
+  detectedLanguage?: AppLanguage;
   responseLanguage?: AppLanguage;
 }
 
