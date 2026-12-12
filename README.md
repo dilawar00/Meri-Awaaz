@@ -2,8 +2,8 @@
 
 **Meri Awaaz** is a voice-first, multilingual Progressive Web App (PWA) designed to empower Pakistan's 20M+ skilled daily-wage workers (Electricians, Plumbers, Masons, Painters, Carpenters, AC Technicians) with a **Digital CV / Resume**, an effortless **Voice Khata (Ledger)**, and direct **Customer Job Matching** across **5 Pakistani languages** (Urdu, Punjabi, Pashto, Saraiki, and Sindhi).
 
-🔗 **Live Deployment:** https://vercel.app  
-🎨 **Google Stitch UI Design:** https://google.com
+🔗 **Live Deployment:** https://meri-awaaz-dsmq.vercel.app 
+🎨 **Google Stitch UI Design:** https://stitch.google.com/projects/6051944030629859671
 
 ---
 
